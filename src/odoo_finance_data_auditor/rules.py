@@ -56,21 +56,23 @@ def suspense_after_close_date(data: dict[str, pd.DataFrame], config: AuditConfig
 def duplicate_vendor_bill_references(data: dict[str, pd.DataFrame], config: AuditConfig) -> list[AuditException]:
     del config
     bills = data["vendor_bills"].copy()
-    posted = bills[(bills["state"] == "posted") & bills["reference"].notna()].copy()
-    posted["reference_key"] = posted["reference"].astype(str).str.strip().str.lower()
+    posted = bills[bills["state"] == "posted"].copy()
+    posted["reference_key"] = posted["reference"].fillna("").astype(str).str.strip().str.lower()
 
-    duplicates = posted[posted.duplicated(["vendor_id", "reference_key"], keep=False)]
+    missing = posted["reference_key"].eq("")
+    duplicates = posted[missing | posted.duplicated(["vendor_id", "reference_key"], keep=False)]
 
     return [
         _build_exception(
             check_id="FIN-002",
             entity="vendor_bill",
             record_id=str(row.bill_id),
-            issue_type="Duplicate vendor bill reference",
-            message=f"Vendor {row.vendor_name} has duplicate posted bill reference {row.reference}.",
+            issue_type="Duplicate vendor bill reference" if row.reference_key else "Missing vendor bill reference",
+            message=(f"Vendor {row.vendor_name} has duplicate posted bill reference {row.reference}."
+                     if row.reference_key else "Obtain the supplier invoice reference before checking duplicates."),
             amount=float(row.total_amount),
             date=_parse_date(row.bill_date),
-            metadata={"vendor_id": row.vendor_id, "reference": row.reference},
+            metadata={"vendor_id": row.vendor_id, "reference": row.reference if row.reference_key else None},
         )
         for row in duplicates.sort_values(["vendor_id", "reference_key", "bill_id"]).itertuples(index=False)
     ]
